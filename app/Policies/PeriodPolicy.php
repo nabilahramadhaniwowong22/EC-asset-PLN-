@@ -1,0 +1,58 @@
+<?php
+
+namespace App\Policies;
+
+use App\Models\Period;
+use App\Models\User;
+
+class PeriodPolicy
+{
+    public function viewAny(User $user): bool
+    {
+        return $user->is_active && ($user->isAdmin() || $user->isPetugas());
+    }
+
+    public function view(User $user, Period $period): bool
+    {
+        return $this->viewAny($user);
+    }
+
+    public function create(User $user): bool
+    {
+        return $user->isAdmin();
+    }
+
+    public function update(User $user, Period $period): bool
+    {
+        if (! $user->isAdmin()) {
+            return false;
+        }
+
+        // Periode reference atau closed bersifat read-only
+        return ! in_array($period->status, ['reference', 'closed'], true);
+    }
+
+    public function delete(User $user, Period $period): bool
+    {
+        return false;
+    }
+
+    public function activate(User $user, Period $period): bool
+    {
+        return $user->isAdmin() && $period->status !== 'reference';
+    }
+
+    public function close(User $user, Period $period): bool
+    {
+        if (! $user->isAdmin() || $period->status !== 'active') {
+            return false;
+        }
+
+        // Cegah penutupan jika masih ada pengajuan pending atau revision
+        $hasUnresolved = $period->stockOpnames()
+            ->whereIn('approval_status', ['pending', 'revision'])
+            ->exists();
+
+        return ! $hasUnresolved;
+    }
+}
