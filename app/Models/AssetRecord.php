@@ -28,6 +28,7 @@ class AssetRecord extends Model
         'pic',
         'document_reference',
         'notes',
+        'photo_path',
         'verification_status',
         'verification_date',
         'inspector_name_source',

@@ -17,6 +17,7 @@ use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -102,8 +103,13 @@ class AssetResource extends Resource
                                 Infolists\Components\TextEntry::make('condition')->label('Kondisi')->placeholder('-'),
                                 Infolists\Components\TextEntry::make('pic')->label('PIC')->placeholder('-'),
                                 Infolists\Components\TextEntry::make('verification_status')->label('Status Verifikasi')->badge(),
+                                Infolists\Components\ImageEntry::make('photo_path')
+                                    ->label('Foto')
+                                    ->disk('public')
+                                    ->height(64)
+                                    ->placeholder('-'),
                             ])
-                            ->columns(5),
+                            ->columns(6),
                     ]),
             ]);
     }
@@ -203,6 +209,12 @@ class AssetResource extends Resource
             ->actions([
                 Tables\Actions\ViewAction::make(),
                 Tables\Actions\EditAction::make(),
+                Tables\Actions\Action::make('printLabel')
+                    ->label('Cetak Label')
+                    ->icon('heroicon-o-printer')
+                    ->color('info')
+                    ->url(fn (Asset $record): string => route('admin.labels.show', $record))
+                    ->openUrlInNewTab(),
                 Tables\Actions\Action::make('confirmRegistration')
                     ->label('Sahkan Aset')
                     ->icon('heroicon-o-check-badge')
@@ -307,10 +319,8 @@ class AssetResource extends Resource
         ];
     }
 
-    public static function canDelete(\Illuminate\Database\Eloquent\Model $record): bool
-{
-    return false;
-}
-
-
+    public static function canDelete(Model $record): bool
+    {
+        return false;
+    }
 }

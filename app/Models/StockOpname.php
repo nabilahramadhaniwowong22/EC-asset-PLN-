@@ -33,6 +33,7 @@ class StockOpname extends Model
         'pic',
         'document_reference',
         'notes',
+        'photo_path',
         'inspection_date',
         'approval_status',
         'approved_at',

@@ -187,6 +187,15 @@ class StockOpnameResource extends Resource
                                 return $record !== null && in_array($record->approval_status, ['approved', 'rejected'], true);
                             }),
 
+                        Forms\Components\FileUpload::make('photo_path')
+                            ->label('Foto Bukti Kondisi Fisik')
+                            ->image()
+                            ->disk('public')
+                            ->directory('stock-opname-photos')
+                            ->imageEditor()
+                            ->maxSize(5120)
+                            ->columnSpanFull(),
+
                         Forms\Components\Textarea::make('notes')
                             ->label('Catatan Lapangan')
                             ->rows(3)
@@ -200,6 +209,12 @@ class StockOpnameResource extends Resource
     {
         return $table
             ->columns([
+                Tables\Columns\ImageColumn::make('photo_path')
+                    ->label('Foto')
+                    ->disk('public')
+                    ->square()
+                    ->toggleable(isToggledHiddenByDefault: true),
+
                 Tables\Columns\TextColumn::make('period.year')
                     ->label('Periode')
                     ->sortable(),

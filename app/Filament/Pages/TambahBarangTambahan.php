@@ -59,6 +59,7 @@ class TambahBarangTambahan extends Page implements HasForms
             'usage_status' => null,
             'pic' => null,
             'verification_date' => now('Asia/Makassar')->format('Y-m-d'),
+            'photo_path' => null,
             'notes' => null,
         ]);
     }
@@ -175,6 +176,15 @@ class TambahBarangTambahan extends Page implements HasForms
                             ->label('Tanggal Pendataan')
                             ->native(false),
 
+                        Forms\Components\FileUpload::make('photo_path')
+                            ->label('Foto Barang')
+                            ->image()
+                            ->disk('public')
+                            ->directory('asset-photos')
+                            ->imageEditor()
+                            ->maxSize(5120)
+                            ->columnSpanFull(),
+
                         Forms\Components\Textarea::make('notes')
                             ->label('Catatan Lapangan')
                             ->rows(3)
@@ -241,6 +251,7 @@ class TambahBarangTambahan extends Page implements HasForms
                     'usage_status' => filled($state['usage_status'] ?? null) ? trim((string) $state['usage_status']) : null,
                     'pic' => filled($state['pic'] ?? null) ? trim((string) $state['pic']) : null,
                     'notes' => filled($state['notes'] ?? null) ? trim((string) $state['notes']) : null,
+                    'photo_path' => $state['photo_path'] ?? null,
                     'verification_status' => $verificationDate ? 'verified' : 'date_missing',
                     'verification_date' => $verificationDate,
                     'source_sheet' => 'additional_field',
@@ -266,6 +277,7 @@ class TambahBarangTambahan extends Page implements HasForms
                         'period_id' => $period->id,
                         'barcode' => $barcode,
                         'registration_status' => $asset->registration_status,
+                        'photo_path' => $record->photo_path,
                     ],
                 ]);
 
