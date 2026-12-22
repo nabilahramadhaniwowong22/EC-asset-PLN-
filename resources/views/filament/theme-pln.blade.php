@@ -33,23 +33,26 @@
         pointer-events: none;
     }
 
-    /* Sidebar multi-tone lembut (Sky -> Cyan -> Soft Ivory/Amber tint) */
+    /* Sidebar biru laut korporat senada halaman login */
     aside.fi-sidebar,
     .fi-sidebar {
         background:
-            linear-gradient(180deg, #dbeafe 0%, #cffafe 46%, #fef9c3 100%) !important;
-        border-right: 1px solid rgba(2, 132, 199, 0.26) !important;
-        box-shadow: 6px 0 24px rgba(3, 105, 161, 0.08) !important;
+            radial-gradient(circle at 18% 6%, rgba(56, 189, 248, 0.28), transparent 46%),
+            radial-gradient(circle at 88% 92%, rgba(250, 204, 21, 0.14), transparent 38%),
+            linear-gradient(180deg, #0c4a6e 0%, #0369a1 52%, #075985 100%) !important;
+        border-right: 1px solid rgba(186, 230, 253, 0.28) !important;
+        box-shadow: 8px 0 28px rgba(12, 74, 110, 0.22) !important;
         backdrop-filter: blur(12px);
     }
 
     .fi-sidebar-header {
-        background: linear-gradient(90deg, rgba(3, 105, 161, 0.14), rgba(245, 158, 11, 0.14)) !important;
-        border-bottom: 1px solid rgba(2, 132, 199, 0.2) !important;
+        background: rgba(255, 255, 255, 0.96) !important;
+        border-bottom: 1px solid rgba(2, 132, 199, 0.18) !important;
     }
 
-    .fi-sidebar-group-label {
-        color: #075985 !important;
+    .fi-sidebar-group-label,
+    .fi-sidebar-group-collapse-button {
+        color: #bae6fd !important;
         font-weight: 800 !important;
         letter-spacing: 0.04em;
     }
@@ -60,24 +63,24 @@
     }
 
     .fi-sidebar-item-button:hover {
-        background: rgba(255, 255, 255, 0.78) !important;
+        background: rgba(255, 255, 255, 0.14) !important;
     }
 
     .fi-sidebar-item-label {
-        color: #0f172a !important;
+        color: #f0f9ff !important;
         font-weight: 500;
     }
 
     .fi-sidebar-item-icon {
-        color: #0369a1 !important;
+        color: #7dd3fc !important;
     }
 
     .fi-sidebar-item-active > a,
     .fi-sidebar-item-active > button {
-        background: linear-gradient(90deg, #0369a1 0%, #0284c7 75%, #0d9488 100%) !important;
+        background: linear-gradient(90deg, rgba(255, 255, 255, 0.24) 0%, rgba(14, 165, 233, 0.35) 100%) !important;
         border-left: 4px solid #facc15 !important;
         border-radius: 10px !important;
-        box-shadow: 0 6px 16px rgba(3, 105, 161, 0.24) !important;
+        box-shadow: 0 6px 18px rgba(2, 132, 199, 0.28) !important;
     }
 
     .fi-sidebar-item-active > a .fi-sidebar-item-label,
