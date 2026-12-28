@@ -6,6 +6,7 @@ use App\Filament\Widgets\AssetConditionChart;
 use App\Filament\Widgets\AssetLocationChart;
 use App\Filament\Widgets\AssetOverviewStats;
 use App\Filament\Widgets\StockOpnameProgressChart;
+use App\Filament\Widgets\VerificationProgressChart;
 use App\Http\Middleware\EnsureUserIsActive;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -61,6 +62,7 @@ class AdminPanelProvider extends PanelProvider
                 StockOpnameProgressChart::class,
                 AssetConditionChart::class,
                 AssetLocationChart::class,
+                VerificationProgressChart::class,
             ])
             ->renderHook(
                 PanelsRenderHook::HEAD_END,

@@ -7,9 +7,17 @@ use App\Models\User;
 
 class PeriodPolicy
 {
+    private function isUnitAdmin(User $user): bool
+    {
+        return (bool) $user->is_active
+            && in_array($user->role, ['unit_admin', 'admin_unit'], true)
+            && $user->location_id !== null;
+    }
+
     public function viewAny(User $user): bool
     {
-        return $user->is_active && ($user->isAdmin() || $user->isPetugas());
+        return (bool) $user->is_active
+            && ($user->isAdmin() || $user->isPetugas() || $this->isUnitAdmin($user));
     }
 
     public function view(User $user, Period $period): bool
@@ -19,12 +27,13 @@ class PeriodPolicy
 
     public function create(User $user): bool
     {
-        return $user->isAdmin();
+        return (bool) $user->is_active
+            && ($user->isAdmin() || $this->isUnitAdmin($user));
     }
 
     public function update(User $user, Period $period): bool
     {
-        if (! $user->isAdmin()) {
+        if (! (bool) $user->is_active || (! $user->isAdmin() && ! $this->isUnitAdmin($user))) {
             return false;
         }
 
@@ -39,12 +48,12 @@ class PeriodPolicy
 
     public function activate(User $user, Period $period): bool
     {
-        return $user->isAdmin() && $period->status !== 'reference';
+        return (bool) $user->is_active && $user->isAdmin() && $period->status !== 'reference';
     }
 
     public function close(User $user, Period $period): bool
     {
-        if (! $user->isAdmin() || $period->status !== 'active') {
+        if (! (bool) $user->is_active || ! $user->isAdmin() || $period->status !== 'active') {
             return false;
         }
 

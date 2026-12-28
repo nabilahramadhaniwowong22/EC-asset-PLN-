@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\StockOpnameResource\Pages;
 
 use App\Filament\Resources\StockOpnameResource;
+use App\Filament\Support\UnitScope;
 use App\Models\ActivityLog;
 use App\Models\AssetMovement;
 use App\Models\AssetRecord;
@@ -19,6 +20,11 @@ class EditStockOpname extends EditRecord
     {
         return DB::transaction(function () use ($record, $data): Model {
             /** @var \App\Models\StockOpname $record */
+            $scopedLocationId = UnitScope::scopedLocationId();
+            if ($scopedLocationId !== null) {
+                $data['location_id'] = $scopedLocationId;
+            }
+
             $oldValues = $record->only([
                 'condition_found',
                 'quantity_found',
@@ -26,6 +32,7 @@ class EditStockOpname extends EditRecord
                 'location_name',
                 'pic_found',
                 'approval_status',
+                'photo_path',
             ]);
 
             $assetRecord = null;
@@ -47,7 +54,7 @@ class EditStockOpname extends EditRecord
             $record->update($data);
 
             if ($assetRecord) {
-                $nextLocationId = $record->location_id ?? $prevLocationId;
+                $nextLocationId = $scopedLocationId ?? ($record->location_id ?? $prevLocationId);
                 $nextLocationName = $record->location_name ?? $prevLocationName;
                 $nextCondition = $record->condition_found ?? $prevCondition;
                 $nextPic = $record->pic_found ?? $prevPic;
@@ -58,7 +65,7 @@ class EditStockOpname extends EditRecord
                 $picChanged = ($prevPic ?? '') !== ($nextPic ?? '');
 
                 $verificationDate = $record->verification_date?->format('Y-m-d');
-                $assetRecord->update([
+                $assetRecordUpdate = [
                     'location_id' => $nextLocationId,
                     'location_name' => $nextLocationName,
                     'sub_location' => $record->sub_location ?? $assetRecord->sub_location,
@@ -68,7 +75,13 @@ class EditStockOpname extends EditRecord
                     'pic' => $nextPic,
                     'verification_date' => $verificationDate,
                     'verification_status' => $verificationDate ? 'verified' : 'date_missing',
-                ]);
+                ];
+
+                if (filled($record->photo_path)) {
+                    $assetRecordUpdate['photo_path'] = $record->photo_path;
+                }
+
+                $assetRecord->update($assetRecordUpdate);
 
                 if ($locationChanged || $conditionChanged || $picChanged) {
                     AssetMovement::create([
@@ -93,14 +106,18 @@ class EditStockOpname extends EditRecord
                 'subject_id' => $record->id,
                 'action' => 'update_stock_opname',
                 'old_value' => $oldValues,
-                'new_value' => $record->only([
-                    'condition_found',
-                    'quantity_found',
-                    'location_id',
-                    'location_name',
-                    'pic_found',
-                    'approval_status',
-                ]),
+                'new_value' => array_merge(
+                    $record->only([
+                        'condition_found',
+                        'quantity_found',
+                        'location_id',
+                        'location_name',
+                        'pic_found',
+                        'approval_status',
+                        'photo_path',
+                    ]),
+                    ['has_photo' => filled($record->photo_path)]
+                ),
             ]);
 
             return $record;

@@ -1,171 +1,103 @@
 <?php
 
-namespace App\Filament\Resources;
+namespace App\Http\Controllers;
 
-use App\Filament\Resources\ActivityLogResource\Pages;
-use App\Models\ActivityLog;
-use App\Models\User;
-use Filament\Forms\Form;
-use Filament\Infolists;
-use Filament\Infolists\Infolist;
-use Filament\Resources\Resource;
-use Filament\Tables;
-use Filament\Tables\Table;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Auth;
+use App\Filament\Support\UnitScope;
+use App\Models\Asset;
+use App\Models\AssetRecord;
+use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\View\View;
 
-class ActivityLogResource extends Resource
+class AssetLabelController extends Controller
 {
-    protected static ?string $model = ActivityLog::class;
-
-    protected static ?string $navigationIcon = 'heroicon-o-clock';
-
-    protected static ?string $navigationGroup = 'Administrasi';
-
-    protected static ?string $navigationLabel = 'Audit Log';
-
-    protected static ?string $modelLabel = 'Audit Log';
-
-    protected static ?string $pluralModelLabel = 'Audit Log';
-
-    public static function canAccess(): bool
+    public function show(Asset $asset): View
     {
-        /** @var User|null $user */
-        $user = Auth::user();
+        $scopedLocationId = UnitScope::scopedLocationId();
+        $asset->load(['records.period', 'records.location', 'records.category']);
 
-        return $user?->isAdmin() ?? false;
+        if ($scopedLocationId !== null) {
+            $inUnit = $asset->records->contains(
+                fn (AssetRecord $record): bool => (int) $record->location_id === $scopedLocationId
+            );
+
+            abort_unless($inUnit, 403, 'Aset ini berada di luar unit kerja Anda.');
+        }
+
+        return $this->renderLabels(collect([$asset]));
     }
 
-    public static function canCreate(): bool
+    public function batch(Request $request): View
     {
-        return false;
+        $ids = collect(explode(',', (string) $request->query('ids', '')))
+            ->map(fn (string $id): int => (int) trim($id))
+            ->filter(fn (int $id): bool => $id > 0)
+            ->unique()
+            ->values();
+
+        if ($ids->isEmpty()) {
+            abort(400, 'Pilih minimal satu aset untuk mencetak label massal.');
+        }
+
+        $scopedLocationId = UnitScope::scopedLocationId();
+
+        $assets = Asset::query()
+            ->with(['records.period', 'records.location', 'records.category'])
+            ->whereIn('id', $ids)
+            ->when($scopedLocationId !== null, function ($query) use ($scopedLocationId): void {
+                $query->whereHas('records', fn ($r) => $r->where('location_id', $scopedLocationId));
+            })
+            ->orderBy('id')
+            ->limit(100)
+            ->get();
+
+        return $this->renderLabels($assets);
     }
 
-    public static function canEdit(Model $record): bool
+    /**
+     * @param  Collection<int, Asset>  $assets
+     */
+    private function renderLabels(Collection $assets): View
     {
-        return false;
-    }
+        $items = $assets->values()->map(function (Asset $asset, int $index): array {
+            /** @var AssetRecord|null $latest */
+            $latest = $asset->records
+                ->sortByDesc(fn (AssetRecord $r): int => (int) ($r->period?->year ?? 0))
+                ->first();
 
-    public static function canDelete(Model $record): bool
-    {
-        return false;
-    }
+            $rawBarcode = trim((string) ($asset->barcode ?? ''));
+            $barcodeValue = $rawBarcode !== ''
+                ? $rawBarcode
+                : 'AST' . str_pad((string) $asset->id, 6, '0', STR_PAD_LEFT);
 
-    public static function getEloquentQuery(): Builder
-    {
-        return parent::getEloquentQuery()->with(['user']);
-    }
+            $locationCode = trim((string) ($latest?->location?->code ?? ''));
+            $locationName = trim((string) ($latest?->location_name ?? $latest?->location?->name ?? ''));
+            $subLocation = trim((string) ($latest?->sub_location ?? ''));
 
-    public static function form(Form $form): Form
-    {
-        return $form->schema([]);
-    }
+            $roomText = $subLocation !== ''
+                ? $subLocation
+                : ($locationName !== '' ? $locationName : '-');
 
-    public static function infolist(Infolist $infolist): Infolist
-    {
-        return $infolist
-            ->schema([
-                Infolists\Components\Section::make('Informasi Aktivitas')
-                    ->schema([
-                        Infolists\Components\TextEntry::make('id')->label('ID Log'),
-                        Infolists\Components\TextEntry::make('created_at')
-                            ->label('Waktu Kejadian')
-                            ->dateTime('d M Y H:i:s', 'Asia/Makassar'),
-                        Infolists\Components\TextEntry::make('user.name')
-                            ->label('Pengguna')
-                            ->placeholder('Sistem'),
-                        Infolists\Components\TextEntry::make('action')
-                            ->label('Aksi')
-                            ->badge(),
-                        Infolists\Components\TextEntry::make('subject_type')
-                            ->label('Tipe Subjek')
-                            ->placeholder('-'),
-                        Infolists\Components\TextEntry::make('subject_id')
-                            ->label('ID Subjek')
-                            ->placeholder('-'),
-                    ])
-                    ->columns(3),
+            $rightCode = $locationCode !== ''
+                ? strtoupper($locationCode)
+                : ($locationName !== '' ? strtoupper(mb_substr($locationName, 0, 4)) : 'UMUM');
 
-                Infolists\Components\Section::make('Detail Perubahan Data (JSON)')
-                    ->schema([
-                        Infolists\Components\TextEntry::make('old_value')
-                            ->label('Nilai Sebelumnya')
-                            ->formatStateUsing(fn (mixed $state): string => filled($state)
-                                ? json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)
-                                : '-'),
+            $seqNumber = $latest?->source_row ?: ($index + 1);
 
-                        Infolists\Components\TextEntry::make('new_value')
-                            ->label('Nilai Sesudahnya')
-                            ->formatStateUsing(fn (mixed $state): string => filled($state)
-                                ? json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)
-                                : '-'),
-                    ])
-                    ->columns(2),
-            ]);
-    }
+            return [
+                'id' => $asset->id,
+                'barcode' => $barcodeValue,
+                'barcode_display' => '*' . $barcodeValue . '*',
+                'description' => strtoupper(trim((string) ($latest?->description ?? 'ASET TANPA DESKRIPSI'))),
+                'room' => strtoupper($roomText),
+                'right_code' => $rightCode,
+                'seq_number' => $seqNumber,
+                'period' => $latest?->period?->year ?? '-',
+            ];
+        });
 
-    public static function table(Table $table): Table
-    {
-        return $table
-            ->columns([
-                Tables\Columns\TextColumn::make('id')
-                    ->label('ID')
-                    ->sortable(),
-
-                Tables\Columns\TextColumn::make('created_at')
-                    ->label('Waktu')
-                    ->dateTime('d M Y H:i', 'Asia/Makassar')
-                    ->sortable(),
-
-                Tables\Columns\TextColumn::make('user.name')
-                    ->label('Pengguna')
-                    ->searchable()
-                    ->placeholder('Sistem'),
-
-                Tables\Columns\TextColumn::make('action')
-                    ->label('Aksi')
-                    ->badge()
-                    ->searchable()
-                    ->sortable(),
-
-                Tables\Columns\TextColumn::make('subject_type')
-                    ->label('Subjek')
-                    ->searchable()
-                    ->placeholder('-'),
-
-                Tables\Columns\TextColumn::make('subject_id')
-                    ->label('ID Subjek')
-                    ->placeholder('-'),
-            ])
-            ->defaultSort('id', 'desc')
-            ->filters([
-                Tables\Filters\SelectFilter::make('action')
-                    ->label('Jenis Aksi')
-                    ->options([
-                        'import_excel' => 'Import Excel',
-                        'create_stock_opname' => 'Buat Stock Opname',
-                        'update_stock_opname' => 'Ubah Stock Opname',
-                        'submit_stock_opname' => 'Ajukan Validasi Opname',
-                        'approve_stock_opname' => 'Setujui Opname',
-                        'revise_stock_opname' => 'Revisi Opname',
-                        'reject_stock_opname' => 'Tolak Opname',
-                        'create_additional_asset' => 'Input Barang Tambahan',
-                        'confirm_asset_registration' => 'Sahkan Aset',
-                        'archive_asset' => 'Arsipkan Aset',
-                    ]),
-            ])
-            ->actions([
-                Tables\Actions\ViewAction::make(),
-            ])
-            ->bulkActions([]);
-    }
-
-    public static function getPages(): array
-    {
-        return [
-            'index' => Pages\ListActivityLogs::route('/'),
-            'view' => Pages\ViewActivityLog::route('/{record}'),
-        ];
+        return view('assets.labels-print', [
+            'items' => $items,
+        ]);
     }
 }

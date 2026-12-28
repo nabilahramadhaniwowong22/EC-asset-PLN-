@@ -19,6 +19,7 @@ class EditUser extends EditRecord
             'name' => $this->record->getOriginal('name'),
             'email' => $this->record->getOriginal('email'),
             'role' => $this->record->getOriginal('role'),
+            'location_id' => $this->record->getOriginal('location_id'),
             'is_active' => $this->record->getOriginal('is_active'),
         ];
     }
@@ -35,6 +36,7 @@ class EditUser extends EditRecord
                 'name' => $this->record->name,
                 'email' => $this->record->email,
                 'role' => $this->record->role,
+                'location_id' => $this->record->location_id,
                 'is_active' => $this->record->is_active,
             ],
         ]);

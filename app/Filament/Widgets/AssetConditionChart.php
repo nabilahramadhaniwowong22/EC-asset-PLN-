@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use App\Filament\Support\UnitScope;
 use App\Models\AssetRecord;
 use App\Models\Period;
 use Filament\Widgets\ChartWidget;
@@ -19,8 +20,11 @@ class AssetConditionChart extends ChartWidget
         $activePeriod = Period::query()->where('status', 'active')->orderByDesc('year')->first()
             ?? Period::query()->orderByDesc('year')->first();
 
+        $scopedLocationId = UnitScope::scopedLocationId();
+
         $rows = AssetRecord::query()
             ->when($activePeriod, fn ($q) => $q->where('period_id', $activePeriod->id))
+            ->when($scopedLocationId !== null, fn ($q) => $q->where('location_id', $scopedLocationId))
             ->selectRaw("COALESCE(NULLIF(TRIM(`condition`), ''), 'Tidak Tercatat') as cond_label, COUNT(*) as total")
             ->groupBy('cond_label')
             ->orderByDesc('total')

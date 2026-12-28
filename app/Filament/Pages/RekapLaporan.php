@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Filament\Support\UnitScope;
 use App\Models\Asset;
 use App\Models\AssetRecord;
 use App\Models\Period;
@@ -11,6 +12,7 @@ use Filament\Forms\Concerns\InteractsWithForms;
 use Filament\Forms\Contracts\HasForms;
 use Filament\Forms\Form;
 use Filament\Pages\Page;
+use Illuminate\Database\Eloquent\Builder;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -39,12 +41,15 @@ class RekapLaporan extends Page implements HasForms
         $this->form->fill([
             'report_type' => 'reconciliation',
             'period_id' => $activePeriodId,
+            'location_id' => UnitScope::defaultLocationId(),
             'verification_status' => null,
         ]);
     }
 
     public function form(Form $form): Form
     {
+        $scopedLocationId = UnitScope::scopedLocationId();
+
         return $form
             ->schema([
                 Forms\Components\Section::make('Pengaturan Jenis Laporan & Filter')
@@ -70,6 +75,16 @@ class RekapLaporan extends Page implements HasForms
                                 ->all())
                             ->live(),
 
+                        Forms\Components\Select::make('location_id')
+                            ->label('Unit / Lokasi')
+                            ->options(fn (): array => UnitScope::locationOptions())
+                            ->default(fn (): ?int => UnitScope::defaultLocationId())
+                            ->placeholder('Semua Unit')
+                            ->searchable()
+                            ->disabled($scopedLocationId !== null)
+                            ->dehydrated(true)
+                            ->live(),
+
                         Forms\Components\Select::make('verification_status')
                             ->label('Status Verifikasi')
                             ->options([
@@ -78,15 +93,31 @@ class RekapLaporan extends Page implements HasForms
                                 'date_missing' => 'Tanggal Kosong (date_missing)',
                                 'unverified' => 'Belum Terverifikasi (unverified)',
                             ])
+                            ->placeholder('Semua Status')
                             ->live(),
                     ])
-                    ->columns(3),
+                    ->columns(4),
             ])
             ->statePath('filterData');
     }
 
     /**
-     * Ringkasan metrik utama sesuai periode dan filter aktif.
+     * Resolusi location_id efektif: Admin Unit dikunci ke unitnya, Admin Pusat mengikuti filter.
+     */
+    protected function resolveLocationId(array $state): ?int
+    {
+        $scoped = UnitScope::scopedLocationId();
+        if ($scoped !== null) {
+            return $scoped;
+        }
+
+        $selected = (int) ($state['location_id'] ?? 0);
+
+        return $selected > 0 ? $selected : null;
+    }
+
+    /**
+     * Ringkasan metrik utama sesuai periode, unit, dan filter aktif.
      *
      * @return array<string, mixed>
      */
@@ -94,11 +125,13 @@ class RekapLaporan extends Page implements HasForms
     {
         $state = $this->form->getState();
         $periodId = (int) ($state['period_id'] ?? 0);
+        $locationId = $this->resolveLocationId($state);
         $verification = $state['verification_status'] ?? null;
 
         $recordsQuery = AssetRecord::query()
-            ->when($periodId > 0, fn ($q) => $q->where('period_id', $periodId))
-            ->when(filled($verification), fn ($q) => $q->where('verification_status', $verification));
+            ->when($periodId > 0, fn (Builder $q): Builder => $q->where('period_id', $periodId))
+            ->when($locationId !== null, fn (Builder $q): Builder => $q->where('location_id', $locationId))
+            ->when(filled($verification), fn (Builder $q): Builder => $q->where('verification_status', $verification));
 
         $totalRecords = (clone $recordsQuery)->count();
         $totalQty = (float) ((clone $recordsQuery)->sum('quantity') ?? 0);
@@ -108,11 +141,22 @@ class RekapLaporan extends Page implements HasForms
         $dateMissingCount = (clone $recordsQuery)->where('verification_status', 'date_missing')->count();
         $unverifiedCount = (clone $recordsQuery)->where('verification_status', 'unverified')->count();
 
-        $pendingAssets = Asset::query()->where('registration_status', 'pending')->count();
-        $archivedAssets = Asset::query()->where('registration_status', 'archived')->count();
+        $assetScope = Asset::query()
+            ->when($locationId !== null, function (Builder $q) use ($locationId): void {
+                $q->whereHas('records', fn (Builder $r): Builder => $r->where('location_id', $locationId));
+            });
+
+        $pendingAssets = (clone $assetScope)->where('registration_status', 'pending')->count();
+        $archivedAssets = (clone $assetScope)->where('registration_status', 'archived')->count();
 
         $opnameApproved = StockOpname::query()
-            ->when($periodId > 0, fn ($q) => $q->where('period_id', $periodId))
+            ->when($periodId > 0, fn (Builder $q): Builder => $q->where('period_id', $periodId))
+            ->when($locationId !== null, function (Builder $q) use ($locationId): void {
+                $q->where(function (Builder $sub) use ($locationId): void {
+                    $sub->where('location_id', $locationId)
+                        ->orWhereHas('asset.records', fn (Builder $r): Builder => $r->where('location_id', $locationId));
+                });
+            })
             ->where('approval_status', 'approved')
             ->count();
 
@@ -130,7 +174,7 @@ class RekapLaporan extends Page implements HasForms
     }
 
     /**
-     * Data baris laporan dinamis berdasarkan jenis laporan terpilih.
+     * Data baris laporan dinamis berdasarkan jenis laporan & filter aktif yang sama.
      *
      * @return array{headers: array<int, string>, rows: array<int, array<int, string|int|float>>, filename: string}
      */
@@ -139,21 +183,32 @@ class RekapLaporan extends Page implements HasForms
         $state = $this->form->getState();
         $reportType = (string) ($state['report_type'] ?? 'reconciliation');
         $periodId = (int) ($state['period_id'] ?? 0);
+        $locationId = $this->resolveLocationId($state);
         $verification = $state['verification_status'] ?? null;
 
         if ($reportType === 'stock_opname') {
             $items = StockOpname::query()
-                ->with(['asset', 'assetRecord', 'location', 'period'])
-                ->when($periodId > 0, fn ($q) => $q->where('period_id', $periodId))
+                ->with(['asset.records', 'location', 'period'])
+                ->when($periodId > 0, fn (Builder $q): Builder => $q->where('period_id', $periodId))
+                ->when($locationId !== null, function (Builder $q) use ($locationId): void {
+                    $q->where(function (Builder $sub) use ($locationId): void {
+                        $sub->where('location_id', $locationId)
+                            ->orWhereHas('asset.records', fn (Builder $r): Builder => $r->where('location_id', $locationId));
+                    });
+                })
                 ->orderByDesc('id')
                 ->get();
 
             $rows = [];
             foreach ($items as $item) {
+                $matchedRecord = $item->asset?->records
+                    ?->firstWhere('period_id', $item->period_id)
+                    ?? $item->asset?->records?->sortByDesc('id')->first();
+
                 $rows[] = [
                     $item->period?->year ?? '-',
                     $item->asset?->barcode ?: '-',
-                    $item->assetRecord?->description ?? '-',
+                    $matchedRecord?->description ?? '-',
                     $item->location?->code ?? '-',
                     $item->condition_found ?? '-',
                     $item->quantity_found ?? 0,
@@ -173,8 +228,9 @@ class RekapLaporan extends Page implements HasForms
         if ($reportType === 'inventory' || $reportType === 'condition') {
             $records = AssetRecord::query()
                 ->with(['asset', 'location', 'category', 'period'])
-                ->when($periodId > 0, fn ($q) => $q->where('period_id', $periodId))
-                ->when(filled($verification), fn ($q) => $q->where('verification_status', $verification))
+                ->when($periodId > 0, fn (Builder $q): Builder => $q->where('period_id', $periodId))
+                ->when($locationId !== null, fn (Builder $q): Builder => $q->where('location_id', $locationId))
+                ->when(filled($verification), fn (Builder $q): Builder => $q->where('verification_status', $verification))
                 ->orderBy('source_row')
                 ->get();
 
@@ -207,11 +263,23 @@ class RekapLaporan extends Page implements HasForms
         $period2026 = Period::query()->where('year', 2026)->first();
 
         $records2020 = $period2020
-            ? AssetRecord::query()->with('location')->where('period_id', $period2020->id)->get()->keyBy('asset_id')
+            ? AssetRecord::query()
+                ->with('location')
+                ->where('period_id', $period2020->id)
+                ->when($locationId !== null, fn (Builder $q): Builder => $q->where('location_id', $locationId))
+                ->when(filled($verification), fn (Builder $q): Builder => $q->where('verification_status', $verification))
+                ->get()
+                ->keyBy('asset_id')
             : collect();
 
         $records2026 = $period2026
-            ? AssetRecord::query()->with('location')->where('period_id', $period2026->id)->get()->keyBy('asset_id')
+            ? AssetRecord::query()
+                ->with('location')
+                ->where('period_id', $period2026->id)
+                ->when($locationId !== null, fn (Builder $q): Builder => $q->where('location_id', $locationId))
+                ->when(filled($verification), fn (Builder $q): Builder => $q->where('verification_status', $verification))
+                ->get()
+                ->keyBy('asset_id')
             : collect();
 
         $assetIds = $records2020->keys()->merge($records2026->keys())->unique();
@@ -252,6 +320,23 @@ class RekapLaporan extends Page implements HasForms
             'rows' => $rows,
             'filename' => 'laporan-rekonsiliasi-2020-2026.xlsx',
         ];
+    }
+
+    /**
+     * Parameter query aktif untuk diteruskan ke rute ekspor PDF agar identik dengan tampilan.
+     *
+     * @return array<string, mixed>
+     */
+    public function getExportQueryParamsProperty(): array
+    {
+        $state = $this->form->getState();
+
+        return array_filter([
+            'report_type' => $state['report_type'] ?? 'reconciliation',
+            'period_id' => $state['period_id'] ?? null,
+            'location_id' => $this->resolveLocationId($state),
+            'verification_status' => $state['verification_status'] ?? null,
+        ], fn (mixed $v): bool => filled($v));
     }
 
     public function exportReportXlsx(): StreamedResponse

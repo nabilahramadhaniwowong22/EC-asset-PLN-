@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Filament\Support\UnitScope;
 use App\Models\Period;
 use App\Models\User;
 use App\Services\ImportService;
@@ -37,7 +38,16 @@ class ImportExcel extends Page implements HasForms
         /** @var User|null $user */
         $user = Auth::user();
 
-        return $user?->isAdmin() ?? false;
+        if (! $user instanceof User || ! (bool) $user->is_active) {
+            return false;
+        }
+
+        if ($user->isAdmin()) {
+            return true;
+        }
+
+        return in_array($user->role, ['unit_admin', 'admin_unit'], true)
+            && $user->location_id !== null;
     }
 
     public function mount(): void
@@ -47,6 +57,7 @@ class ImportExcel extends Page implements HasForms
 
         $this->form->fill([
             'period_id' => $defaultPeriodId,
+            'location_id' => UnitScope::defaultLocationId(),
             'sheet_type' => '2026',
             'file_path' => null,
         ]);
@@ -54,9 +65,11 @@ class ImportExcel extends Page implements HasForms
 
     public function form(Form $form): Form
     {
+        $scopedLocationId = UnitScope::scopedLocationId();
+
         return $form
             ->schema([
-                Forms\Components\Section::make('Pengaturan File & Periode')
+                Forms\Components\Section::make('Pengaturan File, Periode & Unit')
                     ->schema([
                         Forms\Components\Select::make('period_id')
                             ->label('Periode Tujuan')
@@ -64,6 +77,16 @@ class ImportExcel extends Page implements HasForms
                                 fn (Period $p) => [$p->id => "{$p->year} ({$p->status})"]
                             ))
                             ->required(),
+
+                        Forms\Components\Select::make('location_id')
+                            ->label('Unit / Lokasi Tujuan')
+                            ->options(fn (): array => UnitScope::locationOptions(user: null, onlyScopedUnit: $scopedLocationId !== null))
+                            ->default(fn (): ?int => UnitScope::defaultLocationId())
+                            ->placeholder('Sesuai Kolom Excel')
+                            ->disabled($scopedLocationId !== null)
+                            ->dehydrated(true)
+                            ->required($scopedLocationId !== null)
+                            ->searchable(),
 
                         Forms\Components\Select::make('sheet_type')
                             ->label('Jenis Sheet Sumber')
@@ -80,7 +103,8 @@ class ImportExcel extends Page implements HasForms
                             ->acceptedFileTypes([
                                 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                             ])
-                            ->required(),
+                            ->required()
+                            ->columnSpanFull(),
                     ])
                     ->columns(3),
             ])
@@ -97,20 +121,26 @@ class ImportExcel extends Page implements HasForms
                 ->title('Pilih file Excel terlebih dahulu.')
                 ->danger()
                 ->send();
+
             return;
         }
+
+        $scopedLocationId = UnitScope::scopedLocationId();
+        $forcedLocationId = $scopedLocationId ?? (! empty($state['location_id']) ? (int) $state['location_id'] : null);
 
         try {
             $result = $importService->analyze(
                 (string) $filePath,
                 (string) $state['sheet_type'],
-                (int) $state['period_id']
+                (int) $state['period_id'],
+                $forcedLocationId
             );
 
             $this->previewResult = [
                 'file_path' => (string) $filePath,
                 'sheet_type' => (string) $state['sheet_type'],
                 'period_id' => (int) $state['period_id'],
+                'forced_location_id' => $forcedLocationId,
                 'file_hash' => $result['file_hash'],
                 'sheet_name' => $result['sheet_name'],
                 'period_year' => $result['period']->year,
@@ -141,16 +171,20 @@ class ImportExcel extends Page implements HasForms
                 ->title('Jalankan analisis preview terlebih dahulu.')
                 ->danger()
                 ->send();
+
             return;
         }
 
         try {
             $period = Period::query()->findOrFail($this->previewResult['period_id']);
+            $scopedLocationId = UnitScope::scopedLocationId();
+            $forcedLocationId = $scopedLocationId ?? ($this->previewResult['forced_location_id'] ?? null);
 
             $analysis = [
                 'file_hash' => $this->previewResult['file_hash'],
                 'sheet_name' => $this->previewResult['sheet_name'],
                 'period' => $period,
+                'forced_location_id' => $forcedLocationId,
                 'valid_rows' => $this->previewResult['valid_rows'],
                 'skipped_duplicate_imports' => $this->previewResult['skipped_duplicate_imports'],
                 'errors' => $this->previewResult['errors'],

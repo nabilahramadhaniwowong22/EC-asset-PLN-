@@ -23,6 +23,7 @@ class CreateUser extends CreateRecord
                 'name' => $this->record->name,
                 'email' => $this->record->email,
                 'role' => $this->record->role,
+                'location_id' => $this->record->location_id,
                 'is_active' => $this->record->is_active,
             ],
         ]);

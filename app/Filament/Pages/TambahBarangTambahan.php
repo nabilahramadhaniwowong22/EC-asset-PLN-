@@ -33,7 +33,14 @@ class TambahBarangTambahan extends Page implements HasForms
 
     protected static string $view = 'filament.pages.tambah-barang-tambahan';
 
+    protected static bool $shouldRegisterNavigation = false;
+
     public ?array $data = [];
+
+    public static function shouldRegisterNavigation(): bool
+    {
+        return false;
+    }
 
     public function mount(): void
     {

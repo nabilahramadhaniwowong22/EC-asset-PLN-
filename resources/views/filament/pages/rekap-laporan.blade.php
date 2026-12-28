@@ -4,6 +4,7 @@
 
         @php($stats = $this->summaryStats)
         @php($dataset = $this->reportDataset)
+        @php($exportParams = $this->exportQueryParams)
 
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <x-filament::section class="border-t-4 border-sky-600">
@@ -45,11 +46,7 @@
 
                     <x-filament::button
                         tag="a"
-                        :href="route('admin.reports.export-pdf', array_filter([
-                            'report_type' => $this->filterData['report_type'] ?? 'reconciliation',
-                            'period_id' => $this->filterData['period_id'] ?? null,
-                            'verification_status' => $this->filterData['verification_status'] ?? null,
-                        ], fn ($v) => filled($v)))"
+                        :href="route('admin.reports.export-pdf', $exportParams)"
                         target="_blank"
                         color="info"
                         icon="heroicon-o-document-arrow-down"

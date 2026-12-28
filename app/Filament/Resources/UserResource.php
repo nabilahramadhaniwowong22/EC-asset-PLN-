@@ -3,14 +3,17 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\UserResource\Pages;
+use App\Filament\Support\UnitScope;
 use App\Models\ActivityLog;
 use App\Models\User;
 use Filament\Forms;
 use Filament\Forms\Form;
+use Filament\Forms\Get;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 
 class UserResource extends Resource
@@ -27,8 +30,27 @@ class UserResource extends Resource
 
     protected static ?string $pluralModelLabel = 'Pengguna';
 
+    private static function isScopedUnitAdmin(): bool
+    {
+        return UnitScope::scopedLocationId() !== null;
+    }
+
+    public static function getEloquentQuery(): Builder
+    {
+        $query = parent::getEloquentQuery()->with(['location']);
+        $scopedLocationId = UnitScope::scopedLocationId();
+
+        if ($scopedLocationId !== null) {
+            $query->where('location_id', $scopedLocationId);
+        }
+
+        return $query;
+    }
+
     public static function form(Form $form): Form
     {
+        $scopedLocationId = UnitScope::scopedLocationId();
+
         return $form
             ->schema([
                 Forms\Components\Section::make('Informasi Akun')
@@ -48,11 +70,41 @@ class UserResource extends Resource
 
                         Forms\Components\Select::make('role')
                             ->label('Hak Akses (Role)')
-                            ->options([
-                                'admin' => 'Admin',
-                                'petugas' => 'Petugas Aset',
-                            ])
+                            ->options(function () use ($scopedLocationId): array {
+                                if ($scopedLocationId !== null) {
+                                    return [
+                                        'petugas' => 'Petugas Aset',
+                                    ];
+                                }
+
+                                return [
+                                    'admin' => 'Admin Pusat',
+                                    'unit_admin' => 'Admin Unit',
+                                    'petugas' => 'Petugas Aset',
+                                ];
+                            })
+                            ->default($scopedLocationId !== null ? 'petugas' : 'petugas')
+                            ->disabled($scopedLocationId !== null)
+                            ->dehydrated(true)
+                            ->live()
                             ->required(),
+
+                        Forms\Components\Select::make('location_id')
+                            ->label('Unit / Lokasi Kerja')
+                            ->options(fn (): array => UnitScope::locationOptions(
+                                includeCode: true,
+                                onlyScopedUnit: $scopedLocationId !== null
+                            ))
+                            ->default(fn (): ?int => UnitScope::defaultLocationId())
+                            ->disabled($scopedLocationId !== null)
+                            ->dehydrated(true)
+                            ->searchable()
+                            ->preload()
+                            ->required(fn (Get $get): bool => $scopedLocationId !== null
+                                || in_array($get('role'), ['unit_admin', 'admin_unit'], true))
+                            ->helperText($scopedLocationId !== null
+                                ? 'Terkunci otomatis ke unit kerja Admin Unit Anda.'
+                                : 'Wajib diisi untuk Admin Unit; opsional untuk Admin Pusat/Petugas.'),
 
                         Forms\Components\TextInput::make('password')
                             ->label('Kata Sandi')
@@ -84,6 +136,8 @@ class UserResource extends Resource
 
     public static function table(Table $table): Table
     {
+        $isUnitAdmin = self::isScopedUnitAdmin();
+
         return $table
             ->columns([
                 Tables\Columns\TextColumn::make('name')
@@ -101,10 +155,24 @@ class UserResource extends Resource
                     ->badge()
                     ->color(fn (string $state): string => match ($state) {
                         'admin' => 'warning',
+                        'unit_admin', 'admin_unit' => 'primary',
                         'petugas' => 'info',
                         default => 'gray',
                     })
-                    ->formatStateUsing(fn (string $state): string => $state === 'admin' ? 'Admin' : 'Petugas Aset'),
+                    ->formatStateUsing(fn (string $state): string => match ($state) {
+                        'admin' => 'Admin Pusat',
+                        'unit_admin', 'admin_unit' => 'Admin Unit',
+                        'petugas' => 'Petugas Aset',
+                        default => $state,
+                    }),
+
+                Tables\Columns\TextColumn::make('location.code')
+                    ->label('Unit / Lokasi')
+                    ->formatStateUsing(fn (?string $state, User $record): string => $record->location
+                        ? "{$record->location->code} - {$record->location->name}"
+                        : '-')
+                    ->searchable()
+                    ->sortable(),
 
                 Tables\Columns\IconColumn::make('is_active')
                     ->label('Status Aktif')
@@ -118,10 +186,26 @@ class UserResource extends Resource
             ])
             ->filters([
                 Tables\Filters\SelectFilter::make('role')
-                    ->options([
-                        'admin' => 'Admin',
-                        'petugas' => 'Petugas Aset',
-                    ]),
+                    ->options(function () use ($isUnitAdmin): array {
+                        if ($isUnitAdmin) {
+                            return [
+                                'petugas' => 'Petugas Aset',
+                            ];
+                        }
+
+                        return [
+                            'admin' => 'Admin Pusat',
+                            'unit_admin' => 'Admin Unit',
+                            'petugas' => 'Petugas Aset',
+                        ];
+                    }),
+                Tables\Filters\SelectFilter::make('location_id')
+                    ->label('Unit / Lokasi')
+                    ->options(fn (): array => UnitScope::locationOptions(
+                        includeCode: true,
+                        onlyScopedUnit: $isUnitAdmin
+                    ))
+                    ->hidden($isUnitAdmin),
                 Tables\Filters\TernaryFilter::make('is_active')
                     ->label('Status Aktif'),
             ])

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\StockOpnameResource\Pages;
 
 use App\Filament\Resources\StockOpnameResource;
+use App\Filament\Support\UnitScope;
 use App\Models\ActivityLog;
 use App\Models\AssetMovement;
 use App\Models\AssetRecord;
@@ -18,6 +19,11 @@ class CreateStockOpname extends CreateRecord
     protected function handleRecordCreation(array $data): Model
     {
         return DB::transaction(function () use ($data): Model {
+            $scopedLocationId = UnitScope::scopedLocationId();
+            if ($scopedLocationId !== null) {
+                $data['location_id'] = $scopedLocationId;
+            }
+
             $data['inspector_id'] = $data['inspector_id'] ?? Auth::id();
             $data['approval_status'] = $data['approval_status'] ?? 'pending';
 
@@ -30,18 +36,23 @@ class CreateStockOpname extends CreateRecord
             if ($record) {
                 $data['asset_record_id'] = $record->id;
 
-                $nextLocationId = $data['location_id'] ?? $record->location_id;
-                $nextLocationName = $data['location_name'] ?? $record->location_name;
-                $nextCondition = $data['condition_found'] ?? $record->condition;
-                $nextPic = $data['pic_found'] ?? $record->pic;
+                $prevLocationId = $record->location_id;
+                $prevLocationName = $record->location_name;
+                $prevCondition = $record->condition;
+                $prevPic = $record->pic;
 
-                $locationChanged = ($record->location_id !== $nextLocationId)
-                    || (($record->location_name ?? '') !== ($nextLocationName ?? ''));
-                $conditionChanged = ($record->condition ?? '') !== ($nextCondition ?? '');
-                $picChanged = ($record->pic ?? '') !== ($nextPic ?? '');
+                $nextLocationId = $scopedLocationId ?? ($data['location_id'] ?? $prevLocationId);
+                $nextLocationName = $data['location_name'] ?? $prevLocationName;
+                $nextCondition = $data['condition_found'] ?? $prevCondition;
+                $nextPic = $data['pic_found'] ?? $prevPic;
+
+                $locationChanged = ($prevLocationId !== $nextLocationId)
+                    || (($prevLocationName ?? '') !== ($nextLocationName ?? ''));
+                $conditionChanged = ($prevCondition ?? '') !== ($nextCondition ?? '');
+                $picChanged = ($prevPic ?? '') !== ($nextPic ?? '');
 
                 $verificationDate = $data['verification_date'] ?? null;
-                $record->update([
+                $recordUpdate = [
                     'location_id' => $nextLocationId,
                     'location_name' => $nextLocationName,
                     'sub_location' => $data['sub_location'] ?? $record->sub_location,
@@ -51,17 +62,23 @@ class CreateStockOpname extends CreateRecord
                     'pic' => $nextPic,
                     'verification_date' => $verificationDate,
                     'verification_status' => $verificationDate ? 'verified' : 'date_missing',
-                ]);
+                ];
+
+                if (filled($data['photo_path'] ?? null)) {
+                    $recordUpdate['photo_path'] = $data['photo_path'];
+                }
+
+                $record->update($recordUpdate);
 
                 if ($locationChanged || $conditionChanged || $picChanged) {
                     AssetMovement::create([
                         'asset_id' => $record->asset_id,
                         'period_id' => $record->period_id,
-                        'from_location_id' => $record->location_id,
+                        'from_location_id' => $prevLocationId,
                         'to_location_id' => $nextLocationId,
-                        'from_condition' => $record->condition,
+                        'from_condition' => $prevCondition,
                         'to_condition' => $nextCondition,
-                        'from_pic' => $record->pic,
+                        'from_pic' => $prevPic,
                         'to_pic' => $nextPic,
                         'moved_at' => now(),
                         'notes' => $data['notes'] ?? 'Pembaruan melalui Stock Opname',
@@ -79,13 +96,17 @@ class CreateStockOpname extends CreateRecord
                 'subject_id' => $opname->id,
                 'action' => 'create_stock_opname',
                 'old_value' => null,
-                'new_value' => $opname->only([
-                    'period_id',
-                    'asset_id',
-                    'condition_found',
-                    'quantity_found',
-                    'approval_status',
-                ]),
+                'new_value' => array_merge(
+                    $opname->only([
+                        'period_id',
+                        'asset_id',
+                        'location_id',
+                        'condition_found',
+                        'quantity_found',
+                        'approval_status',
+                    ]),
+                    ['has_photo' => filled($opname->photo_path)]
+                ),
             ]);
 
             return $opname;

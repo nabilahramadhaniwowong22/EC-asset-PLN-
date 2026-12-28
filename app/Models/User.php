@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -16,6 +17,7 @@ class User extends Authenticatable
         'email',
         'password',
         'role',
+        'location_id',
         'is_active',
     ];
 
@@ -33,9 +35,29 @@ class User extends Authenticatable
         ];
     }
 
+    public function location(): BelongsTo
+    {
+        return $this->belongsTo(Location::class);
+    }
+
     public function isAdmin(): bool
     {
         return $this->is_active && $this->role === 'admin';
+    }
+
+    public function isGlobalAdmin(): bool
+    {
+        return $this->isAdmin();
+    }
+
+    public function isUnitAdmin(): bool
+    {
+        return $this->is_active && in_array($this->role, ['unit_admin', 'admin_unit'], true);
+    }
+
+    public function canViewAllUnits(): bool
+    {
+        return $this->isGlobalAdmin();
     }
 
     public function isPetugas(): bool

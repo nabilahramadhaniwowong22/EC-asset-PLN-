@@ -2,69 +2,68 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class StockOpname extends Model
 {
+    use HasFactory;
+
+    protected $table = 'stock_opnames';
+
     protected $fillable = [
-        'asset_id',
         'period_id',
-        'inspector_id',
-        'validator_id',
-        'submission_type',
-        'proposed_barcode',
-        'category_id',
+        'asset_id',
+        'asset_record_id',
         'location_id',
         'location_name',
-        'old_inventory_number',
-        'description',
-        'type_brand',
-        'specification_serial',
-        'unit',
-        'quantity',
-        'acquisition_year',
-        'acquisition_price',
-        'price_confirmed',
         'sub_location',
-        'condition',
-        'usage_status',
-        'pic',
-        'document_reference',
-        'notes',
-        'photo_path',
-        'inspection_date',
+        'category_id',
+        'condition_found',
+        'quantity_found',
+        'pic_found',
+        'verification_date',
         'approval_status',
-        'approved_at',
-        'revision_notes',
-        'submitted_at',
-        'base_record_updated_at',
+        'photo_path',
+        'notes',
+        'inspector_id',
+        'validated_by',
+        'validated_at',
     ];
 
     protected function casts(): array
     {
         return [
-            'quantity' => 'decimal:3',
-            'acquisition_year' => 'integer',
-            'acquisition_price' => 'decimal:2',
-            'price_confirmed' => 'boolean',
-            'inspection_date' => 'date',
-            'approved_at' => 'datetime',
-            'submitted_at' => 'datetime',
-            'base_record_updated_at' => 'datetime:Y-m-d H:i:s.u',
-            'updated_at' => 'datetime:Y-m-d H:i:s.u',
+            'quantity_found' => 'decimal:3',
+            'verification_date' => 'date',
+            'validated_at' => 'datetime',
         ];
-    }
-
-    public function asset(): BelongsTo
-    {
-        return $this->belongsTo(Asset::class);
     }
 
     public function period(): BelongsTo
     {
-        return $this->belongsTo(Period::class);
+        return $this->belongsTo(Period::class, 'period_id');
+    }
+
+    public function asset(): BelongsTo
+    {
+        return $this->belongsTo(Asset::class, 'asset_id');
+    }
+
+    public function assetRecord(): BelongsTo
+    {
+        return $this->belongsTo(AssetRecord::class, 'asset_record_id');
+    }
+
+    public function location(): BelongsTo
+    {
+        return $this->belongsTo(Location::class, 'location_id');
+    }
+
+    public function category(): BelongsTo
+    {
+        return $this->belongsTo(Category::class, 'category_id');
     }
 
     public function inspector(): BelongsTo
@@ -74,21 +73,6 @@ class StockOpname extends Model
 
     public function validator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'validator_id');
-    }
-
-    public function category(): BelongsTo
-    {
-        return $this->belongsTo(Category::class);
-    }
-
-    public function location(): BelongsTo
-    {
-        return $this->belongsTo(Location::class);
-    }
-
-    public function movement(): HasOne
-    {
-        return $this->hasOne(AssetMovement::class);
+        return $this->belongsTo(User::class, 'validated_by');
     }
 }

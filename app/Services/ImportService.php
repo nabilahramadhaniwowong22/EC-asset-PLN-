@@ -25,14 +25,19 @@ class ImportService
      *   file_hash: string,
      *   sheet_name: string,
      *   period: Period,
+     *   forced_location_id: int|null,
      *   valid_rows: array<int, array<string, mixed>>,
      *   skipped_duplicate_imports: int,
      *   errors: array<int, array{row: int, message: string}>
      * }
      */
-    public function analyze(string $diskPath, string $sheetType, int $periodId): array
+    public function analyze(string $diskPath, string $sheetType, int $periodId, ?int $forcedLocationId = null): array
     {
         $period = Period::query()->findOrFail($periodId);
+        $forcedLocation = $forcedLocationId !== null
+            ? Location::query()->findOrFail($forcedLocationId)
+            : null;
+
         $fullPath = Storage::disk('local')->path($diskPath);
 
         if (! file_exists($fullPath)) {
@@ -79,7 +84,6 @@ class ImportService
                         continue;
                     }
 
-                    // Abaikan baris kosong atau baris template yang hanya berisi rumus/kosong di kolom barang
                     if ($this->isIgnorableRow($cells, $sheetType)) {
                         continue;
                     }
@@ -87,6 +91,7 @@ class ImportService
                     // Cek apakah baris identik pada file yang sama sudah pernah diimpor
                     $alreadyImported = AssetRecord::query()
                         ->where('period_id', $period->id)
+                        ->when($forcedLocation !== null, fn ($q) => $q->where('location_id', $forcedLocation->id))
                         ->where('source_file_hash', $fileHash)
                         ->where('source_sheet', $targetSheetName)
                         ->where('source_row', $rowNumber)
@@ -123,6 +128,11 @@ class ImportService
                         $seenBarcodesInFile[$barcode] = $rowNumber;
                     }
 
+                    if ($forcedLocation !== null) {
+                        $parsed['data']['location_code'] = $forcedLocation->code;
+                        $parsed['data']['location_name'] = $forcedLocation->name;
+                    }
+
                     $validRows[] = $parsed['data'];
                 }
 
@@ -140,6 +150,7 @@ class ImportService
             'file_hash' => $fileHash,
             'sheet_name' => $targetSheetName,
             'period' => $period,
+            'forced_location_id' => $forcedLocation?->id,
             'valid_rows' => $validRows,
             'skipped_duplicate_imports' => $skippedDuplicateImports,
             'errors' => $errors,
@@ -164,10 +175,17 @@ class ImportService
         $fileHash = $analysis['file_hash'];
         $sheetName = $analysis['sheet_name'];
         $validRows = $analysis['valid_rows'];
+        $forcedLocationId = isset($analysis['forced_location_id']) && $analysis['forced_location_id'] !== null
+            ? (int) $analysis['forced_location_id']
+            : null;
+
+        $forcedLocation = $forcedLocationId !== null
+            ? Location::query()->findOrFail($forcedLocationId)
+            : null;
 
         $importedCount = 0;
 
-        DB::transaction(function () use ($validRows, $period, $fileHash, $sheetName, $userId, &$importedCount): void {
+        DB::transaction(function () use ($validRows, $period, $fileHash, $sheetName, $userId, $forcedLocation, &$importedCount): void {
             $lockedPeriod = Period::query()->whereKey($period->id)->lockForUpdate()->firstOrFail();
 
             if ($lockedPeriod->status === 'closed') {
@@ -198,10 +216,11 @@ class ImportService
                     ]);
                 }
 
-                // Cek konflik snapshot pada pasangan (asset_id, period_id)
+                // Cek konflik snapshot pada pasangan (asset_id, period_id) (serta location_id jika terikat unit)
                 $existingRecord = AssetRecord::query()
                     ->where('asset_id', $asset->id)
                     ->where('period_id', $lockedPeriod->id)
+                    ->when($forcedLocation !== null, fn ($q) => $q->where('location_id', $forcedLocation->id))
                     ->first();
 
                 if ($existingRecord) {
@@ -230,7 +249,12 @@ class ImportService
                 }
 
                 $locationId = null;
-                if (! empty($rowData['location_code'])) {
+                $locationName = $rowData['location_name'];
+
+                if ($forcedLocation !== null) {
+                    $locationId = $forcedLocation->id;
+                    $locationName = $forcedLocation->name;
+                } elseif (! empty($rowData['location_code'])) {
                     $code = trim((string) $rowData['location_code']);
                     $location = Location::query()->where('code', $code)->lockForUpdate()->first();
 
@@ -254,7 +278,7 @@ class ImportService
                     'period_id' => $lockedPeriod->id,
                     'category_id' => $categoryId,
                     'location_id' => $locationId,
-                    'location_name' => $rowData['location_name'],
+                    'location_name' => $locationName,
                     'old_inventory_number' => $rowData['old_inventory_number'],
                     'description' => $rowData['description'],
                     'type_brand' => $rowData['type_brand'],
@@ -290,6 +314,8 @@ class ImportService
                 'old_value' => null,
                 'new_value' => [
                     'period_year' => $lockedPeriod->year,
+                    'location_id' => $forcedLocation?->id,
+                    'location_code' => $forcedLocation?->code,
                     'sheet_name' => $sheetName,
                     'file_hash' => $fileHash,
                     'imported_count' => $importedCount,
@@ -308,7 +334,7 @@ class ImportService
     {
         $minCols = $sheetType === '2026' ? 25 : 16;
         if (count($cells) < $minCols) {
-            throw new RuntimeException("Struktur kolom pada baris 7 tidak sesuai (ditemukan " . count($cells) . " kolom, minimal {$minCols} kolom).");
+            throw new RuntimeException('Struktur kolom pada baris 7 tidak sesuai (ditemukan ' . count($cells) . " kolom, minimal {$minCols} kolom).");
         }
     }
 
@@ -602,7 +628,6 @@ class ImportService
         }
 
         if (is_int($value) || is_float($value)) {
-            // Konversi Excel serial date (basis 1899-12-30)
             if ((float) $value > 1000) {
                 $days = (int) floor((float) $value);
                 return Carbon::create(1899, 12, 30)->addDays($days)->format('Y-m-d');
